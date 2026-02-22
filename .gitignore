@@ -9,3 +9,11 @@ __pycache__/
 # virtualenv
 .venv/
 venv/
+
+# Environments
+.venv/
+venv/
+.env/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
