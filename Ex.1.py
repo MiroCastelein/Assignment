@@ -12,6 +12,8 @@ import pandas as pd
 import math
 import numpy as np
 import matplotlib.pyplot as plt
+import contextlib
+import io
 
 from scipy.stats import norm
 from financepy.models.black_scholes_analytic import (
@@ -27,6 +29,7 @@ K = 100.0      # strike
 T = 1.0        # maturity (years)
 r = 0.04       # risk-free rate
 q = 0.0        # dividend yield
+mu = 0.05      # real-world drift
 sigma = 0.2    # volatility
 
 #==============================================================================
@@ -229,6 +232,185 @@ def RunDeltaHedgeMC(K, S, r, mu, sigma, sigmaReal, T, N, n_paths=10_000, seed=12
 #==============================================================================
 #Q1.d
 #==============================================================================
+
+def practical_applience(Ns=(12, 52, 252), n_paths=10_000, seed=123):
+    """
+    Uses already-defined globals from earlier in your script:
+    S, K, r, mu, sigma, sigmaReal, T
+    and the function RunDeltaHedgeMC(...)
+
+    Produces:
+    - Q(d) scatterplot: hedging error vs terminal stock price
+    - Q(e) table: mean and variance of hedging error (10,000 paths)
+    """
+
+    # --- run simulations (no parameter re-definitions here) ---
+    results_by_N = {}
+
+    for N in Ns:
+        # Silence any prints inside DeltaHedge / pricing functions
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = RunDeltaHedgeMC(
+                K=K, S=S, r=r, mu=mu,
+                sigma=sigma, sigmaReal=sigma,
+                T=T, N=N,
+                n_paths=n_paths,
+                seed=seed + N
+            )
+        results_by_N[N] = res
+
+    # --- Q(d) scatterplot ---
+    markers = {12: "o", 52: ".", 252: "^"}
+    labels  = {12: "Monthly (N=12)", 52: "Weekly (N=52)", 252: "Daily (N=252)"}
+    colors = {12: "Orange", 52: "Yellow", 252: "Green"}
+
+    plt.figure(figsize=(10, 6))
+    for N in Ns:
+        S_T = results_by_N[N]["S_T"]
+        err = results_by_N[N]["hedging_error"]
+        plt.scatter(
+            S_T, err,
+            s=12, alpha=0.35,
+            marker=markers.get(N, "o"),
+            color=colors.get(N, "black"),
+            label=labels.get(N, f"N={N}")
+        )
+
+    plt.axhline(0.0, linewidth=1)
+    plt.title("Delta-Hedging Error vs Terminal Stock Price (European Put)")
+    plt.xlabel("Terminal stock price $S_T$")
+    plt.ylabel("Hedging error (Replicating portfolio − payoff)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.show()
+
+#==============================================================================
+#Q1.e
+#==============================================================================
+   
+    print("\nMean and Variance of Hedging Error (10,000 simulated paths)\n")
+    print(f"{'N':>6} | {'Mean':>12} | {'Variance':>12}")
+    print("-" * 36)
+    for N in Ns:
+        e = results_by_N[N]["hedging_error"]
+        print(f"{N:>6} | {np.mean(e):>12.6f} | {np.var(e, ddof=0):>12.6f}")
+
+    return results_by_N
+
+#==============================================================================
+#Q1.f
+#==============================================================================
+
+def realized_vol_vs_error(n_paths=10_000, seed=123):
+
+    Ns = [12, 52, 252]
+    colors = {12: "orange", 52: "yellow", 252: "green"}
+    markers = {12: "o", 52: "s", 252: "^"}
+
+    plt.figure(figsize=(9, 6))
+
+    for N in Ns:
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = RunDeltaHedgeMC(
+                K=K, S=S, r=r, mu=mu,
+                sigma=sigma,
+                sigmaReal=sigma,   # simulate with same volatility
+                T=T, N=N,
+                n_paths=n_paths,
+                seed=seed + N
+            )
+
+        realized_var = res["realized_variance"]
+        realized_vol = np.sqrt(realized_var)
+        err = res["hedging_error"]
+
+        plt.scatter(
+            realized_vol,
+            err,
+            s=12,
+            alpha=0.35,
+            color=colors[N],
+            marker=markers[N],
+            label=f"N = {N}"
+        )
+
+    plt.axhline(0.0, linewidth=1)
+    plt.title("Realized Volatility vs Replication Error")
+    plt.xlabel("Realized volatility $\\hat{\\sigma}_{real}$")
+    plt.ylabel("Replication error (portfolio value − payoff)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.show()
+
+#==============================================================================
+#Q1.g
+#==============================================================================
+
+def drift_sensitivity_table():
+    # uses existing globals: S, K, r, sigma, sigmaReal, T, RunDeltaHedgeMC
+    N = 52
+    n_paths = 10_000
+    seed = 777
+
+    mu_values = [0.025, 0.05, 0.075, 0.10]
+
+    rows = []
+
+    for i, mu_test in enumerate(mu_values):
+        # silence prints inside DeltaHedge, if any
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = RunDeltaHedgeMC(
+                K=K, S=S, r=r, mu=mu_test,
+                sigma=sigma, sigmaReal=sigma,
+                T=T, N=N,
+                n_paths=n_paths,
+                seed=seed + i
+            )
+
+        e = res["hedging_error"]
+        mae = float(np.mean(np.abs(e)))
+        var = float(np.var(e, ddof=0))
+        rows.append((mu_test, mae, var))
+
+    # print table
+    print("\nDrift Sensitivity (N=52, 10,000 paths)")
+    print("Mean Absolute Error and Variance of Hedging Error\n")
+    print(f"{'mu':>8} | {'Mean |Error|':>14} | {'Var(Error)':>14}")
+    print("-" * 44)
+
+    for mu_test, mae, var in rows:
+        print(f"{mu_test:>8.4f} | {mae:>14.6f} | {var:>14.6f}")
+
+    return rows
+
+
+
+
+#==============================================================================
+#Results
+#==============================================================================
+
+if __name__ == "__main__":
+    practical_applience()
+    realized_vol_vs_error ()
+    drift_sensitivity_table()
+
+
+
+
+
+
+
+#==============================================================================
+#Old code
+#==============================================================================
+
 
 # ---------- Vectorized normal CDF ----------
 def norm_cdf(x):
