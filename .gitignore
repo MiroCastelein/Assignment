@@ -5,3 +5,7 @@ venv/
 __pycache__/
 *.pyc
 
+
+# virtualenv
+.venv/
+venv/
